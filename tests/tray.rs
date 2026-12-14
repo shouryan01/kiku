@@ -99,7 +99,7 @@ fn tray_state_model_updates_labels_tooltips_and_retry_enabled() {
 }
 
 #[test]
-fn render_state_icon_rgba_produces_distinct_16x16_icons() {
+fn render_state_icon_rgba_produces_distinct_antialiased_icons() {
     let states = [
         SessionState::Idle,
         SessionState::Recording,
@@ -112,6 +112,7 @@ fn render_state_icon_rgba_produces_distinct_16x16_icons() {
 
     for icon in &icons {
         assert_eq!(icon.len(), expected_len);
+        assert!(icon.chunks_exact(4).any(|p| (1..255).contains(&p[3])));
         assert!(icon.iter().any(|&b| b != 0));
     }
 
