@@ -8,7 +8,7 @@ A fast, ultra-low-RAM voice dictation desktop app written in Rust (macOS primary
 - **Press-and-Hold Dictation Session**: Ignores accidental taps (`<250ms`) and caps capture at 5 minutes (`~10 MB`).
 - **Free-Tier Cloud Pipeline**:
   - **STT Provider**: Groq Whisper (`whisper-large-v3-turbo`)
-  - **Post-Processor (Clean mode)**: Groq Llama (`llama-3.1-8b-instant`) removes filler words ("um", "uh", "like") and false starts while preserving your exact wording, with automatic fallback to the raw transcript on LLM failure.
+  - **Post-Processor (Clean mode)**: GPT-OSS 20B on Groq (`openai/gpt-oss-20b`) removes filler words ("um", "uh", "like") and false starts while preserving your exact wording, with automatic fallback to the raw transcript on LLM failure.
 - **Resilient Retry**: Retains failed STT audio in memory until the next session so transient network errors don't lose your speech.
 - **TOML Config**: Stored at `~/.config/kiku/config.toml` (macOS/Linux) or `%APPDATA%\kiku\config.toml` (Windows), with `GROQ_API_KEY` resolved from env var first.
 

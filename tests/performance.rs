@@ -119,7 +119,7 @@ fn perf_max_audio_buffer_10mb_cap_under_budget() {
 fn perf_config_toml_parse_1000_iterations_under_budget() {
     let sample_toml = r#"
 stt_model = "whisper-large-v3-turbo"
-post_process_model = "llama-3.1-8b-instant"
+post_process_model = "openai/gpt-oss-20b"
 activation_key = "RightOption"
 
 [audio_pipeline]

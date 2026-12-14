@@ -39,7 +39,7 @@ impl Default for KikuConfig {
         Self {
             groq_api_key: None,
             stt_model: "whisper-large-v3-turbo".to_owned(),
-            post_process_model: "llama-3.1-8b-instant".to_owned(),
+            post_process_model: "openai/gpt-oss-20b".to_owned(),
             activation_key: default_activation_key().to_owned(),
             audio_pipeline: AudioPipelineConfig::default(),
         }
