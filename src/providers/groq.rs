@@ -104,7 +104,7 @@ impl STTProvider for GroqSttProvider {
     }
 }
 
-/// Groq LLM Post-Processor (`llama-3.1-8b-instant` by default) in Clean mode.
+/// Groq LLM Post-Processor (`openai/gpt-oss-20b` by default) in Clean mode.
 pub struct GroqPostProcessor {
     endpoint: GroqEndpoint,
 }
