@@ -112,7 +112,12 @@ fn render_state_icon_rgba_produces_distinct_antialiased_icons() {
 
     for icon in &icons {
         assert_eq!(icon.len(), expected_len);
-        assert!(icon.chunks_exact(4).any(|p| (1..255).contains(&p[3])));
+        assert!(
+            icon.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| (1..255).contains(&p[3]))
+        );
         assert!(icon.iter().any(|&b| b != 0));
     }
 
