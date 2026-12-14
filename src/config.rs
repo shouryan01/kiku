@@ -10,6 +10,11 @@ pub struct KikuConfig {
     pub groq_api_key: Option<String>,
     pub stt_model: String,
     pub post_process_model: String,
+    pub fast_cleanup: bool,
+    pub show_pill: bool,
+    pub sound_effects: bool,
+    pub start_sound: String,
+    pub stop_sound: String,
     pub activation_key: String,
     pub audio_pipeline: AudioPipelineConfig,
 }
@@ -40,6 +45,11 @@ impl Default for KikuConfig {
             groq_api_key: None,
             stt_model: "whisper-large-v3-turbo".to_owned(),
             post_process_model: "openai/gpt-oss-20b".to_owned(),
+            fast_cleanup: false,
+            show_pill: true,
+            sound_effects: true,
+            start_sound: "Purr".into(),
+            stop_sound: "Frog".into(),
             activation_key: default_activation_key().to_owned(),
             audio_pipeline: AudioPipelineConfig::default(),
         }

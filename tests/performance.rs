@@ -89,10 +89,10 @@ fn perf_dictation_orchestrator_1000_sessions_under_budget() {
 
 #[test]
 fn perf_max_audio_buffer_10mb_cap_under_budget() {
-    let oversized = vec![42u8; MAX_AUDIO_BYTES + 1024];
+    let payload = vec![42u8; MAX_AUDIO_BYTES];
     let mut coordinator = DictationCoordinator::new(
         NoopAudio(AudioBuffer {
-            bytes: oversized,
+            bytes: payload,
             format: AudioFormat::Wav,
         }),
         NoopStt,

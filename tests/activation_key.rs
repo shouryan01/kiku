@@ -145,7 +145,7 @@ impl StatusNotifier for NoopNotifier {
 }
 
 #[test]
-fn run_hold_loop_ignores_short_tap_without_starting_audio_or_pausing_media() {
+fn run_hold_loop_captures_immediately_and_discards_short_taps() {
     let audio_starts = Rc::new(Cell::new(0));
     let stt_calls = Rc::new(Cell::new(0));
     let media_pauses = Rc::new(Cell::new(0));
@@ -166,13 +166,28 @@ fn run_hold_loop_ignores_short_tap_without_starting_audio_or_pausing_media() {
     );
 
     let (tx, rx) = mpsc::channel();
-    tx.send(KeyEdge::Down).unwrap();
-    tx.send(KeyEdge::Up).unwrap();
+    let at = Instant::now();
+    tx.send(KeyEdge::Down(at)).unwrap();
+    tx.send(KeyEdge::Down(at + Duration::from_millis(50)))
+        .unwrap();
+    tx.send(KeyEdge::Up(at + Duration::from_millis(120)))
+        .unwrap();
     drop(tx);
 
     run_hold_loop(&mut coordinator, &rx);
 
-    assert_eq!(audio_starts.get(), 0);
+    assert_eq!(audio_starts.get(), 1);
     assert_eq!(media_pauses.get(), 0);
     assert_eq!(stt_calls.get(), 0);
+
+    // A release right at the threshold can arrive before the next timer tick.
+    let (tx, rx) = mpsc::channel();
+    tx.send(KeyEdge::Down(at)).unwrap();
+    tx.send(KeyEdge::Up(at + Duration::from_millis(250)))
+        .unwrap();
+    drop(tx);
+    run_hold_loop(&mut coordinator, &rx);
+    assert_eq!(audio_starts.get(), 2);
+    assert_eq!(media_pauses.get(), 1);
+    assert_eq!(stt_calls.get(), 1);
 }

@@ -7,14 +7,16 @@ use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{Fft, FixedSync, Resampler};
 
 use crate::config::AudioPipelineConfig;
-use crate::ports::{AudioBuffer, AudioFormat, KikuError, RawAudio};
+use crate::ports::{AudioBuffer, AudioFormat, KikuError, MAX_AUDIO_BYTES, RawAudio};
 
 const TARGET_SAMPLE_RATE: u32 = 16_000;
 const RNNOISE_SAMPLE_RATE: u32 = 48_000;
 const RNNOISE_FRAME_SIZE: usize = DenoiseState::FRAME_SIZE; // 480 samples (10ms @ 48kHz)
 const VAD_FRAME_SIZE: usize = 256; // 16ms @ 16kHz
 const VAD_SPEECH_THRESHOLD: f32 = 0.5;
-const VAD_PAD_FRAMES: usize = 6; // ~96ms padding before/after speech
+// Preserve quiet initial consonants while the speech detector settles.
+const VAD_LEAD_FRAMES: usize = 24; // 384 ms
+const VAD_TAIL_FRAMES: usize = 6; // 96 ms
 
 /// Result of running raw microphone PCM through the 4-stage Audio Pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +84,14 @@ impl AudioPipeline {
             encode_wav(&mono, current_rate)
         };
 
+        // Preserve the full duration even if native-rate audio exceeds the upload budget.
+        if buffer.bytes.len() > MAX_AUDIO_BYTES && current_rate > TARGET_SAMPLE_RATE {
+            let compact = resample_mono(&mono, current_rate, TARGET_SAMPLE_RATE)?;
+            return Ok(PipelineOutput::Ready(encode_wav(
+                &compact,
+                TARGET_SAMPLE_RATE,
+            )));
+        }
         Ok(PipelineOutput::Ready(buffer))
     }
 }
@@ -187,8 +197,8 @@ fn detect_speech_frame_bounds(samples_16k: &[f32]) -> Option<(usize, usize)> {
     }
 
     let (start_frame, end_frame) = (first_speech?, last_speech?);
-    let padded_start = start_frame.saturating_sub(VAD_PAD_FRAMES);
-    let padded_end = (end_frame + 1 + VAD_PAD_FRAMES).min(frames.len());
+    let padded_start = start_frame.saturating_sub(VAD_LEAD_FRAMES);
+    let padded_end = (end_frame + 1 + VAD_TAIL_FRAMES).min(frames.len());
     Some((padded_start, padded_end))
 }
 

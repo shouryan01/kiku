@@ -343,7 +343,7 @@ fn raw_silence_via_audio_pipeline_aborts_locally_and_resumes_media() {
 }
 
 #[test]
-fn oversized_audio_is_capped_to_max_audio_bytes() {
+fn oversized_encoded_input_is_rejected_instead_of_corrupted() {
     let oversized = vec![7u8; MAX_AUDIO_BYTES + 4096];
     let (stt, _, last_len) = FakeStt::ok("hello");
 
@@ -357,9 +357,11 @@ fn oversized_audio_is_capped_to_max_audio_bytes() {
     );
 
     coordinator.start_session().unwrap();
-    coordinator.finish_session(Duration::from_secs(10)).unwrap();
-
-    assert_eq!(last_len.get(), MAX_AUDIO_BYTES);
+    assert!(matches!(
+        coordinator.finish_session(Duration::from_secs(10)),
+        Err(KikuError::AudioPipeline(_))
+    ));
+    assert_eq!(last_len.get(), 0);
     assert!(DictationCoordinator::<
         FakeAudio,
         FakeStt,
@@ -502,7 +504,7 @@ fn session_lifecycle_errors_and_adapter_failures_are_handled_cleanly() {
         Err(KikuError::SessionAlreadyActive)
     );
 
-    // start_capture failure resumes media & emits Error
+    // start_capture failure leaves media untouched and emits Error
     let (stt, _, _) = FakeStt::ok("ok");
     let (media, _, resumed) = FakeMedia::playing();
     let notifier = FakeNotifier::default();
@@ -518,7 +520,7 @@ fn session_lifecycle_errors_and_adapter_failures_are_handled_cleanly() {
         notifier,
     );
     assert!(matches!(c.start_session(), Err(KikuError::AudioCapture(_))));
-    assert_eq!(resumed.get(), 1);
+    assert_eq!(resumed.get(), 0);
     assert_eq!(states.borrow().as_slice(), &[SessionState::Error]);
 
     // stop_capture failure resumes media & emits Error

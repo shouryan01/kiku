@@ -12,6 +12,7 @@ enigo = "0.6.1"
 flacenc = "0.5.1"
 muda = "0.21.2"
 nnnoiseless = "0.5.2"
+png = "0.18"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "charset", "http2", "json", "multipart", "native-tls"] }
 rubato = "5.0.1"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -37,7 +38,8 @@ windows = { version = "0.62.2", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSResponder", "NSAlert", "NSView", "NSControl", "NSButton", "NSCell", "NSTextField", "NSSecureTextField", "NSPopUpButton", "NSWindow", "NSRunningApplication", "NSImage", "NSTextFieldCell"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSDate", "NSRunLoop"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSSound", "NSOpenPanel", "NSSavePanel", "NSEvent", "NSResponder", "NSPopover", "NSViewController", "NSStatusItem", "NSStatusBarButton", "NSView", "NSControl", "NSButton", "NSCell", "NSTextField", "NSSecureTextField", "NSPopUpButton", "NSWindow", "NSPanel", "NSColor", "NSFont", "NSScreen", "NSGraphics", "NSImageView", "NSRunningApplication", "objc2-core-graphics", "objc2-quartz-core", "NSImage", "NSTextFieldCell"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSDate", "NSRunLoop", "NSData"] }
 tempfile = "3"
 toml_edit = "0.25"
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer", "objc2-core-foundation", "objc2-core-graphics"] }

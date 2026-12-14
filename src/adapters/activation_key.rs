@@ -61,8 +61,8 @@ impl ActivationKey {
 /// Raw key-edge event emitted by the OS keyboard hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEdge {
-    Down,
-    Up,
+    Down(Instant),
+    Up(Instant),
 }
 
 /// Action emitted by `HoldKeyTracker` to drive `DictationCoordinator`.
@@ -81,7 +81,7 @@ enum HoldState {
     Capped,
 }
 
-/// Debounces key-down (<250ms taps are ignored before touching audio or media)
+/// Debounces feedback and media control while capture runs from key-down
 /// and enforces the 5-minute max session cap.
 pub struct HoldKeyTracker {
     state: HoldState,
@@ -100,10 +100,12 @@ impl HoldKeyTracker {
         }
     }
 
-    pub fn on_key_down(&mut self, now: Instant) {
+    pub fn on_key_down(&mut self, now: Instant) -> bool {
         if self.state == HoldState::Idle {
             self.state = HoldState::Pending(now);
+            return true;
         }
+        false
     }
 
     pub fn on_tick(&mut self, now: Instant) -> HoldAction {
@@ -190,25 +192,27 @@ pub fn run_hold_loop_with_control<A, S, P, T, M, N>(
             }
         }
 
-        match events.recv_timeout(tick) {
-            Ok(KeyEdge::Down) => tracker.on_key_down(Instant::now()),
-            Ok(KeyEdge::Up) => {
-                if let HoldAction::FinishSession(dur) = tracker.on_key_up(Instant::now())
-                    && let Err(err) = coordinator.finish_session(dur)
-                {
-                    eprintln!("[kiku] session finish error: {err}");
+        // Use hook timestamps so a slow device start cannot turn a queued tap
+        // into a dictation. Process any queued release before a wall-clock tick.
+        let (now, released) = match events.recv_timeout(tick) {
+            Ok(KeyEdge::Down(at)) => {
+                if tracker.on_key_down(at) {
+                    if let Err(err) = coordinator.begin_capture() {
+                        eprintln!("[kiku] capture start error: {err}");
+                        tracker.state = HoldState::Capped;
+                    }
+                    continue;
                 }
+                (at, false)
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            Ok(KeyEdge::Up(at)) => (at, true),
+            Err(RecvTimeoutError::Timeout) => (Instant::now(), false),
             Err(RecvTimeoutError::Disconnected) => break,
-        }
+        };
 
-        match tracker.on_tick(Instant::now()) {
-            HoldAction::StartSession => {
-                if let Err(err) = coordinator.start_session() {
-                    eprintln!("[kiku] session start error: {err}");
-                }
-            }
+        // A release can cross the hold threshold between timer ticks.
+        match tracker.on_tick(now) {
+            HoldAction::StartSession => coordinator.confirm_hold(),
             HoldAction::FinishSession(dur) => {
                 if let Err(err) = coordinator.finish_session(dur) {
                     eprintln!("[kiku] session cap finish error: {err}");
@@ -216,7 +220,17 @@ pub fn run_hold_loop_with_control<A, S, P, T, M, N>(
             }
             HoldAction::None => {}
         }
+        if released {
+            if let HoldAction::FinishSession(dur) = tracker.on_key_up(now) {
+                if let Err(err) = coordinator.finish_session(dur) {
+                    eprintln!("[kiku] session finish error: {err}");
+                }
+            } else {
+                coordinator.cancel_capture();
+            }
+        }
     }
+    coordinator.cancel_capture();
 }
 
 pub fn is_input_monitoring_trusted() -> bool {
@@ -305,8 +319,8 @@ mod platform {
                 && kb.vkCode == state.target_vk
             {
                 let edge = match msg {
-                    WM_KEYDOWN | WM_SYSKEYDOWN => Some(KeyEdge::Down),
-                    WM_KEYUP | WM_SYSKEYUP => Some(KeyEdge::Up),
+                    WM_KEYDOWN | WM_SYSKEYDOWN => Some(KeyEdge::Down(std::time::Instant::now())),
+                    WM_KEYUP | WM_SYSKEYUP => Some(KeyEdge::Up(std::time::Instant::now())),
                     _ => None,
                 };
                 if let Some(edge) = edge {
@@ -477,17 +491,17 @@ mod platform {
             ) if keycode == *kc => {
                 let flags = unsafe { CGEventGetFlags(event) };
                 let edge = if (flags & flag_mask) != 0 {
-                    KeyEdge::Down
+                    KeyEdge::Down(std::time::Instant::now())
                 } else {
-                    KeyEdge::Up
+                    KeyEdge::Up(std::time::Instant::now())
                 };
                 let _ = ctx.tx.send(edge);
             }
             (MacKeySpec::Regular { keycode: kc }, K_CG_EVENT_KEY_DOWN) if keycode == *kc => {
-                let _ = ctx.tx.send(KeyEdge::Down);
+                let _ = ctx.tx.send(KeyEdge::Down(std::time::Instant::now()));
             }
             (MacKeySpec::Regular { keycode: kc }, K_CG_EVENT_KEY_UP) if keycode == *kc => {
-                let _ = ctx.tx.send(KeyEdge::Up);
+                let _ = ctx.tx.send(KeyEdge::Up(std::time::Instant::now()));
             }
             _ => {}
         }

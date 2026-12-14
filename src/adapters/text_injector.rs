@@ -67,6 +67,11 @@ impl KeyPastePort for OsKeyPaste {
         enigo
             .key(modifier, Press)
             .map_err(|e| KikuError::Injection(format!("failed to press paste modifier: {e}")))?;
+        // Unicode translation calls macOS input-source APIs that assert on
+        // the dictation worker. Send the physical paste key (kVK_ANSI_V).
+        #[cfg(target_os = "macos")]
+        let click_res = enigo.raw(0x09, Click);
+        #[cfg(not(target_os = "macos"))]
         let click_res = enigo.key(Key::Unicode('v'), Click);
         let release_res = enigo.key(modifier, Release);
 

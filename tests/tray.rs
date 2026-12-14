@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -110,7 +109,19 @@ fn render_state_icon_rgba_produces_distinct_antialiased_icons() {
     let expected_len = (TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4) as usize;
     let icons: Vec<Vec<u8>> = states.iter().map(|s| render_state_icon_rgba(*s)).collect();
 
+    // The transparent corners and the flower (including the dark center)
+    // must survive every state transition. Only the badge may change.
+    let top = (TRAY_ICON_SIZE * 25 * 4) as usize;
+    assert_eq!(icons[0][3], 0);
+    assert!(
+        icons[0]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|[r, g, b, a]| *a == 255 && r > g && r > b)
+    );
     for icon in &icons {
+        assert_eq!(icon[..top], icons[0][..top]);
         assert_eq!(icon.len(), expected_len);
         assert!(
             icon.as_chunks::<4>()
@@ -161,9 +172,11 @@ fn tray_status_notifier_and_retry_command_rerun_failed_stt_session() {
     });
 
     // Hold >= 250ms so session starts and then fails at STT.
-    key_tx.send(KeyEdge::Down).unwrap();
+    key_tx
+        .send(KeyEdge::Down(std::time::Instant::now()))
+        .unwrap();
     thread::sleep(Duration::from_millis(310));
-    key_tx.send(KeyEdge::Up).unwrap();
+    key_tx.send(KeyEdge::Up(std::time::Instant::now())).unwrap();
 
     // Wait for RetryAvailable notification from TrayStatusNotifier.
     let mut model = TrayStateModel::default();
@@ -185,9 +198,12 @@ fn tray_status_notifier_and_retry_command_rerun_failed_stt_session() {
     assert!(injected.lock().unwrap().is_empty());
 
     // Trigger Retry Last Dictation from the tray command handler.
-    let dummy_config = PathBuf::from("unused.toml");
-    let should_quit =
-        handle_tray_command(TrayCommand::RetryLastDictation, &control_tx, &dummy_config);
+
+    let should_quit = handle_tray_command(
+        TrayCommand::RetryLastDictation,
+        &control_tx,
+        || unreachable!(),
+    );
     assert!(!should_quit);
 
     // Wait for Idle after successful retry.
@@ -207,7 +223,7 @@ fn tray_status_notifier_and_retry_command_rerun_failed_stt_session() {
     assert!(!model.retry_enabled);
 
     // Trigger Quit and verify clean worker shutdown.
-    let should_quit = handle_tray_command(TrayCommand::Quit, &control_tx, &dummy_config);
+    let should_quit = handle_tray_command(TrayCommand::Quit, &control_tx, || unreachable!());
     assert!(should_quit);
     worker.join().expect("worker should exit cleanly on Quit");
 }

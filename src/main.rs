@@ -75,7 +75,15 @@ impl StatusNotifier for StderrNotifier {
 
 fn run() -> Result<(), KikuError> {
     let mut args = env::args().skip(1);
-    match args.next().as_deref() {
+    let command = args.next();
+    #[cfg(target_os = "macos")]
+    let command = command.or_else(|| {
+        env::current_exe()
+            .ok()?
+            .ends_with("Contents/MacOS/kiku")
+            .then(|| "run".into())
+    });
+    match command.as_deref() {
         Some("config-path") => {
             let path = KikuConfig::default_path()?;
             println!("{}", path.display());
@@ -96,7 +104,8 @@ fn run() -> Result<(), KikuError> {
             let api_key = config.resolve_groq_api_key()?;
 
             let stt = GroqSttProvider::new(api_key.clone(), config.stt_model)?;
-            let post = GroqPostProcessor::new(api_key, config.post_process_model)?;
+            let post = GroqPostProcessor::new(api_key, config.post_process_model)?
+                .with_fast_path(config.fast_cleanup);
 
             let mut coordinator = DictationCoordinator::with_pipeline_config(
                 FileAudioInput {
@@ -132,11 +141,12 @@ fn run() -> Result<(), KikuError> {
             let api_key = config.resolve_groq_api_key()?;
 
             let stt = GroqSttProvider::new(api_key.clone(), config.stt_model)?;
-            let post = GroqPostProcessor::new(api_key, config.post_process_model)?;
+            let post = GroqPostProcessor::new(api_key, config.post_process_model)?
+                .with_fast_path(config.fast_cleanup);
             let injector = ClipboardTextInjector::new_os()?;
 
             let mut coordinator = DictationCoordinator::with_pipeline_config(
-                CpalAudioInput::new(),
+                CpalAudioInput::with_resampling(config.audio_pipeline.resample_16khz_mono),
                 config.audio_pipeline,
                 stt,
                 post,
@@ -149,8 +159,12 @@ fn run() -> Result<(), KikuError> {
             let started_at = Instant::now();
             coordinator.start_session()?;
 
-            let mut line = String::new();
-            let _ = io::stdin().lock().read_line(&mut line);
+            let (stop, wait) = mpsc::channel();
+            thread::spawn(move || {
+                let _ = io::stdin().lock().read_line(&mut String::new());
+                let _ = stop.send(());
+            });
+            let _ = wait.recv_timeout(kiku::ports::MAX_SESSION_DURATION);
 
             match coordinator.finish_session(started_at.elapsed())? {
                 SessionOutcome::IgnoredTap => {
@@ -186,13 +200,14 @@ fn run() -> Result<(), KikuError> {
             let key = ActivationKey::parse(&config.activation_key)?;
 
             let stt = GroqSttProvider::new(api_key.clone(), config.stt_model)?;
-            let post = GroqPostProcessor::new(api_key, config.post_process_model)?;
+            let post = GroqPostProcessor::new(api_key, config.post_process_model)?
+                .with_fast_path(config.fast_cleanup);
             let injector = ClipboardTextInjector::new_os()?;
             let events = spawn_key_listener(key)?;
 
             if headless {
                 let mut coordinator = DictationCoordinator::with_pipeline_config(
-                    CpalAudioInput::new(),
+                    CpalAudioInput::with_resampling(config.audio_pipeline.resample_16khz_mono),
                     config.audio_pipeline,
                     stt,
                     post,
@@ -214,7 +229,7 @@ fn run() -> Result<(), KikuError> {
 
             let worker = thread::spawn(move || {
                 let mut coordinator = DictationCoordinator::with_pipeline_config(
-                    CpalAudioInput::new(),
+                    CpalAudioInput::with_resampling(pipeline_config.resample_16khz_mono),
                     pipeline_config,
                     stt,
                     post,

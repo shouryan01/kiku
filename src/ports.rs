@@ -4,7 +4,7 @@ use thiserror::Error;
 /// Maximum duration of a single Dictation Session before capture stops automatically.
 pub const MAX_SESSION_DURATION: Duration = Duration::from_secs(5 * 60);
 
-/// Maximum in-memory audio buffer size (~10 MB) for a single Dictation Session.
+/// Maximum encoded upload size (~10 MB) for a single Dictation Session.
 pub const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
 
 /// Minimum Activation Key hold duration; shorter holds are treated as accidental taps.
@@ -108,6 +108,9 @@ pub enum KikuError {
 pub trait AudioInput {
     fn start_capture(&mut self) -> Result<(), KikuError>;
     fn stop_capture(&mut self) -> Result<CapturedAudio, KikuError>;
+    fn discard_capture(&mut self) {
+        let _ = self.stop_capture();
+    }
 }
 
 /// Cloud speech-to-text provider.

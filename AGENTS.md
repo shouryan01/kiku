@@ -1,12 +1,25 @@
-## Agent skills
+# Kiku
 
-### Issue tracker
+Kiku is a Rust dictation app for macOS and Windows. Keep session logic in the Rust core and platform-specific behavior in thin native adapters. Avoid WebView runtimes to keep idle memory low.
 
-Issues are tracked in Linear under the `kiku` project (`Shouryan Nikam` team). See `docs/agents/issue-tracker.md`.
+## Work tracking
 
-### Domain docs
+Track work in [TASKS.md](TASKS.md). Add agreed tasks as checkboxes. Check them off after verification.
 
-Single-context repo (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+Read [DESIGN.md](DESIGN.md) before changing the UI. Update it when visual or interaction decisions change.
+
+## Repository skills
+
+The project uses two skills from [shouryan01/skills](https://github.com/shouryan01/skills/tree/main/skills).
+
+- [grill-me](.agents/skills/grill-me/SKILL.md) helps clarify a plan and challenge assumptions.
+- [prototype](.agents/skills/prototype/SKILL.md) helps test a design or implementation idea.
+
+## Verification
+
+Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets` for Rust changes. Test platform-specific interactions on the affected OS and report any unverified behavior.
+
+Keep API keys, recordings, and transcripts out of commits and logs. Use synthetic audio for cloud smoke tests.
 
 ## Git, PRs & CI Conventions
 

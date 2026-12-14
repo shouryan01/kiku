@@ -55,9 +55,8 @@ jobs:
 
       - name: Package macOS artifact
         run: |
-          mkdir -p dist
-          cp target/release/kiku dist/kiku
-          tar -czf kiku-macos.tar.gz -C dist kiku
+          scripts/package-macos.sh
+          tar -czf kiku-macos.tar.gz -C target/release kiku Kiku.app
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v7
@@ -107,7 +106,8 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
-          path: artifacts
+          name: kiku-macos
+          path: artifacts/kiku-macos
 
       - name: Compute release tag
         id: tag
@@ -121,5 +121,6 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: "kiku ${{ steps.tag.outputs.tag }}"
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             artifacts/kiku-macos/kiku-macos.tar.gz

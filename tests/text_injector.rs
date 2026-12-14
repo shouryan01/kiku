@@ -6,7 +6,7 @@ use kiku::adapters::audio_cpal::CaptureBuffer;
 use kiku::adapters::text_injector::{
     AccessibilityCheck, ClipboardPort, ClipboardTextInjector, KeyPastePort,
 };
-use kiku::ports::{KikuError, MAX_AUDIO_BYTES, TextInjector};
+use kiku::ports::{KikuError, TextInjector};
 
 type ClipboardState = Rc<RefCell<Option<String>>>;
 type ClipboardHistory = Rc<RefCell<Vec<String>>>;
@@ -180,12 +180,30 @@ fn untrusted_accessibility_fails_before_touching_clipboard_or_pasting() {
 }
 
 #[test]
-fn capture_buffer_enforces_10mb_sample_cap() {
-    let mut buf = CaptureBuffer::new(48_000, 1);
-    let max_f32_samples = MAX_AUDIO_BYTES / std::mem::size_of::<f32>();
-    let chunk = vec![0.1f32; max_f32_samples + 5_000];
-    buf.push_samples(&chunk);
+fn capture_keeps_the_last_second_of_five_minutes_and_discards_overflow() {
+    for (rate, channels) in [(48000, 2), (44100, 1), (16000, 1)] {
+        let mut buf = CaptureBuffer::new(rate, channels, true).unwrap();
+        let mut chunk = vec![0.; rate as usize * channels as usize];
+        for _ in 0..299 {
+            buf.push_samples(&chunk);
+        }
+        chunk.fill(0.5);
+        buf.push_samples(&chunk);
+        buf.push_samples(&chunk);
+        let raw = buf.finish().unwrap();
+        assert_eq!(raw.samples.len(), 4800000);
+        assert_eq!(raw.sample_rate, 16000);
+        assert!((raw.samples[4799000] - 0.5).abs() < 0.01);
+    }
+}
 
-    assert!(buf.is_full());
-    assert_eq!(buf.samples.len(), max_f32_samples);
+#[test]
+fn capture_flushes_partial_blocks_and_honors_native_rate() {
+    for resample in [true, false] {
+        let mut buf = CaptureBuffer::new(48000, 2, resample).unwrap();
+        buf.push_samples(&[0.25; 1200]);
+        let raw = buf.finish().unwrap();
+        assert_eq!(raw.samples.len(), if resample { 200 } else { 600 });
+        assert!((raw.samples[100] - 0.25).abs() < 0.01);
+    }
 }

@@ -78,19 +78,40 @@ where
     }
 
     pub fn start_session(&mut self) -> Result<(), KikuError> {
+        self.begin_capture()?;
+        self.confirm_hold();
+        Ok(())
+    }
+
+    // Open the microphone before waiting for a deliberate hold or querying media.
+    pub(crate) fn begin_capture(&mut self) -> Result<(), KikuError> {
         if self.active_session.is_some() {
             return Err(KikuError::SessionAlreadyActive);
         }
-
-        let paused_by_kiku = self.media.pause_if_playing();
         if let Err(err) = self.audio.start_capture() {
-            self.conclude_session(paused_by_kiku, SessionState::Error);
+            self.notifier.notify(SessionState::Error);
             return Err(err);
         }
-
-        self.active_session = Some(ActiveSession { paused_by_kiku });
-        self.notifier.notify(SessionState::Recording);
+        self.active_session = Some(ActiveSession {
+            paused_by_kiku: false,
+        });
         Ok(())
+    }
+
+    pub(crate) fn confirm_hold(&mut self) {
+        if let Some(session) = &mut self.active_session {
+            self.notifier.notify(SessionState::Recording);
+            session.paused_by_kiku = self.media.pause_if_playing();
+        }
+    }
+
+    pub(crate) fn cancel_capture(&mut self) {
+        if let Some(session) = self.active_session.take() {
+            self.audio.discard_capture();
+            if session.paused_by_kiku {
+                self.media.resume();
+            }
+        }
     }
 
     pub fn finish_session(&mut self, hold_duration: Duration) -> Result<SessionOutcome, KikuError> {
@@ -112,7 +133,8 @@ where
             return Ok(SessionOutcome::IgnoredTap);
         }
 
-        let mut buffer = match captured {
+        self.notifier.notify(SessionState::Processing);
+        let buffer = match captured {
             CapturedAudio::Encoded(buf) => buf,
             CapturedAudio::Raw(raw) => match self.pipeline.process(&raw) {
                 Ok(PipelineOutput::Ready(buf)) => buf,
@@ -128,7 +150,10 @@ where
         };
 
         if buffer.bytes.len() > MAX_AUDIO_BYTES {
-            buffer.bytes.truncate(MAX_AUDIO_BYTES);
+            self.conclude_session(session.paused_by_kiku, SessionState::Error);
+            return Err(KikuError::AudioPipeline(
+                "Encoded audio exceeds the 10 MiB upload limit".into(),
+            ));
         }
 
         if buffer.bytes.is_empty() {
@@ -138,11 +163,13 @@ where
 
         // New valid capture replaces any previous failed retry buffer.
         self.retry_buffer = None;
-        self.notifier.notify(SessionState::Processing);
         self.process_audio(buffer, session.paused_by_kiku)
     }
 
     pub fn retry_last_session(&mut self) -> Result<SessionOutcome, KikuError> {
+        if self.active_session.is_some() {
+            return Err(KikuError::SessionAlreadyActive);
+        }
         let buffer = self.retry_buffer.take().ok_or(KikuError::NothingToRetry)?;
 
         self.notifier.notify(SessionState::Processing);

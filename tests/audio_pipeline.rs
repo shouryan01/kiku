@@ -142,7 +142,7 @@ fn vad_trims_leading_and_trailing_silence_from_wav_output() {
         PipelineOutput::Ready(buf) => {
             assert_eq!(buf.format, AudioFormat::Wav);
             // Un-trimmed 3.8s @ 16kHz mono 16-bit WAV would be ~121,644 bytes.
-            // Trimmed 0.8s + ~0.2s padding should be ~32,000 bytes (definitely < 55,000 bytes).
+            // Trimmed 0.8s + ~0.48s padding should be ~41,000 bytes (definitely < 55,000 bytes).
             assert!(
                 buf.bytes.len() < 55_000,
                 "expected trimmed WAV < 55KB, got {} bytes",
@@ -208,4 +208,28 @@ fn normalization_boosts_quiet_signal_amplitude() {
     } else {
         panic!("expected Ready WAV outputs");
     }
+}
+
+#[test]
+fn native_rate_overflow_preserves_duration_and_valid_wav_header() {
+    let pipeline = AudioPipeline::new(AudioPipelineConfig {
+        resample_16khz_mono: false,
+        noise_suppression: false,
+        vad_trim: false,
+        compress_opus_or_flac: false,
+    });
+    let mut raw = RawAudio {
+        samples: vec![0.; 48_000 * 110],
+        sample_rate: 48_000,
+        channels: 1,
+    };
+    raw.samples[48_000 * 109..].fill(0.5);
+    let PipelineOutput::Ready(audio) = pipeline.process(&raw).unwrap() else {
+        panic!("expected audio")
+    };
+    assert_eq!(audio.format, AudioFormat::Wav);
+    let data_len = u32::from_le_bytes(audio.bytes[40..44].try_into().unwrap()) as usize;
+    assert_eq!(data_len + 44, audio.bytes.len());
+    assert_eq!(data_len, 16_000 * 110 * 2);
+    assert!(audio.bytes[44 + 16_000 * 109 * 2..].iter().any(|b| *b != 0));
 }

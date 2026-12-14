@@ -1,56 +1,76 @@
-# kiku
+<p align="center">
+  <img src="./assets/kiku-logo.png" alt="Kiku app icon, a pink chrysanthemum with the character 聴" width="152" height="152">
+</p>
+<h1 align="center">Kiku</h1>
+<p align="center"><strong>Hold a key. Say it. Release to paste.</strong></p>
+<p align="center">
+  <a href="#get-started-on-macos">Get started</a> ·
+  <a href="#make-it-yours">Settings</a> ·
+  <a href="BENCHMARKS.md">Benchmarks</a> ·
+  <a href="TASKS.md">Roadmap</a>
+</p>
 
-A fast, ultra-low-RAM voice dictation desktop app written in Rust (macOS primary, Windows supported). Press and hold a key to dictate, automatically pause background music, clean audio in memory, transcribe via free-tier cloud STT, strip filler words, and paste directly at your cursor.
+Kiku is a small Rust dictation app that lives in your menu bar. Hold **Right Option** while you speak. Kiku pauses supported music, cleans up your speech, and pastes the result wherever your cursor is. It resumes playback only if it paused it.
 
-## Features
+<p align="center">
+  <img src="assets/listening.png" width="164" alt="Pink waveform and elapsed recording time">
+  &nbsp;&nbsp;
+  <img src="assets/transcribing.png" width="164" alt="The floating pill switches to Transcribing">
+</p>
 
-- **Low-RAM Rust Core**: No WebView/Electron runtime; built for ~10–20 MB idle RAM and instant startup.
-- **Press-and-Hold Dictation Session**: Ignores accidental taps (`<250ms`) and caps capture at 5 minutes (`~10 MB`).
-- **Free-Tier Cloud Pipeline**:
-  - **STT Provider**: Groq Whisper (`whisper-large-v3-turbo`)
-  - **Post-Processor (Clean mode)**: GPT-OSS 20B on Groq (`openai/gpt-oss-20b`) removes filler words ("um", "uh", "like") and false starts while preserving your exact wording, with automatic fallback to the raw transcript on LLM failure.
-- **Resilient Retry**: Retains failed STT audio in memory until the next session so transient network errors don't lose your speech.
-- **TOML Config**: Stored at `~/.config/kiku/config.toml` (macOS/Linux) or `%APPDATA%\kiku\config.toml` (Windows), with `GROQ_API_KEY` resolved from env var first.
+## Get started on macOS
 
-## Quickstart
+You’ll need [Rust](https://rustup.rs/) with Cargo and a [Groq API key](https://console.groq.com/keys).
 
-### Prerequisites
-- [Rust](https://rustup.rs/) (tested on `1.99.0`, Edition 2024)
-- A free [Groq API key](https://console.groq.com/)
+1. Clone the repository and create your local configuration.
 
-### Setup & Smoke Test
+   ```sh
+   git clone https://github.com/shouryan01/kiku.git
+   cd kiku
+   cargo run -- init-config
+   cargo run -- config-path
+   ```
 
-```bash
-# 1. Set your Groq API key
-export GROQ_API_KEY="gsk_..."   # PowerShell: $env:GROQ_API_KEY="gsk_..."
+2. In the file at the printed path, set `groq_api_key` above the first TOML section. Keep it private. For terminal launches, you can instead set `GROQ_API_KEY` in your shell. An environment key takes precedence.
+3. Run `cargo run --release -- run`. Grant **Input Monitoring**, **Accessibility**, and **Microphone** access to the app or terminal you launch from. Restart after changing permissions.
+4. Focus a text field, hold **Right Option**, and start speaking as you press it. Release to paste. Kiku starts opening the microphone on key-down. The waveform and start sound confirm a 250 ms hold. Shorter taps discard the audio locally without uploading it or pausing playback.
 
-# 2. Initialize default TOML config
-cargo run -- init-config
+To build a Finder app with the chrysanthemum icon, run `cargo build --release` and then `scripts/package-macos.sh`. Open `target/release/Kiku.app`. The local build is ad hoc signed. Use the config file for a Finder launch.
 
-# 3. Inspect config path
-cargo run -- config-path
+## Make it yours
 
-# 4. Run end-to-end smoke test on a sample audio file (.wav, .flac, .ogg)
-cargo run -- smoke path/to/sample.wav
-```
+Click the <img src="assets/kiku-tray.png" alt="Kiku chrysanthemum" width="22" height="22"> in the menu bar once to open settings. The light beside **Kiku** is green when ready, yellow while recording or processing, and red when something goes wrong. The label tells you which state Kiku is in.
 
-### Run Tests
+| Preference | What it changes |
+| --- | --- |
+| Hold to dictate | Choose a modifier key or F13–F20. |
+| Show floating status pill | Hide the timer without hiding the menu bar icon. |
+| Play recording sounds | By default, Purr plays when recording starts and Frog plays when it stops. On by default. |
+| Fast cleanup for short sentences | Opt in to skipping the second cloud request for simple, already punctuated sentences. This can miss subtle corrections. |
+| Advanced → Start sound / Stop sound | Select a macOS sound, **None**, or **Choose audio file…** for each cue. Selections preview even when recording sounds are off. Keep custom files in place because Kiku stores their paths. |
+| Advanced → Audio controls | Toggle resampling, noise reduction, silence trimming, and compression. |
+| Transcription and text cleanup | Choose a Groq model from each dropdown or replace your key. A blank key field preserves the saved key. |
 
-```bash
-# Run all unit, integration, and performance tests
-cargo test -- --nocapture
+Changes save automatically. Finish editing the API key by pressing Return or leaving the field. Sound and pill preferences apply immediately. Restart Kiku for other changes. On Windows, the default key is **Right Alt** and preferences live in `%APPDATA%\kiku\config.toml`. The native settings window and pill are macOS features. Windows still needs a full live validation pass.
 
-# Lint
+## What happens to your speech
+
+Kiku keeps microphone audio in memory. At the default 16 kHz mono setting, five minutes of capture use 9.6 MB of PCM storage. When silence detection finds no speech, Kiku stops locally.
+
+After you release the key, Kiku sends the audio to Groq Whisper (`whisper-large-v3-turbo`). By default, it then sends the transcript to GPT-OSS 20B (`openai/gpt-oss-20b`) for punctuation and filler removal. If cleanup fails, returns an empty reply, or introduces too many unfamiliar words, Kiku pastes the original transcript. Kiku restores previous clipboard text after pasting. Non-text clipboard formats can be lost.
+
+If transcription fails, look for the blue badge and choose **Retry Last Dictation** before recording again. The retry buffer lives in memory and disappears when Kiku quits.
+
+## How fast is it?
+
+On one M1 Pro Mac, Kiku used **14.5 MiB** of idle memory. Wispr Flow was quicker to paste the same short sentence, with a median of **536 ms** versus **690 ms** for Kiku in default mode. Each app matched the sentence three times. [Read the trial data, limits, and follow-up experiments](BENCHMARKS.md).
+
+## Development
+
+```sh
+cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
 ```
 
-## Performance Test Results
-
-Measured on Windows (`rustc 1.99.0`, unoptimized `dev`/`test` profile) via `cargo test --test performance -- --nocapture`:
-
-| Benchmark Test | Observed Result | Budget |
-|---|---|---|
-| `perf_dictation_orchestrator_1000_sessions_under_budget` | **923.1 µs total** (~**923 ns/session**) | `< 500 ms` |
-| `perf_max_audio_buffer_10mb_cap_under_budget` | **1.741 ms** (10 MB buffer cap & handoff) | `< 250 ms` |
-| `perf_config_toml_parse_1000_iterations_under_budget` | **19.6307 ms total** (~19.6 µs/parse) | `< 500 ms` |
-| `perf_audio_pipeline_3sec_48khz_stereo_under_budget` | **229.0651 ms** (3s 48 kHz stereo → 16 kHz mono FLAC) | `< 500 ms` |
+To exercise both cloud calls with a synthetic audio file, run `cargo run --release -- smoke path/to/sample.wav`. This prints the transcript instead of pasting it. See [design decisions](DESIGN.md) and [pending work](TASKS.md).

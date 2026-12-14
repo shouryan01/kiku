@@ -2,16 +2,13 @@ use std::path::Path;
 #[cfg(not(target_os = "macos"))]
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
-use std::thread;
-use std::time::Duration;
 
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[cfg(target_os = "macos")]
-use super::settings::show_settings;
+use super::settings::{Settings, show_settings};
 use crate::adapters::activation_key::WorkerControl;
-#[cfg(not(target_os = "macos"))]
 use crate::config::KikuConfig;
 use crate::ports::{KikuError, SessionState, StatusNotifier};
 
@@ -85,48 +82,59 @@ impl StatusNotifier for TrayStatusNotifier {
     }
 }
 
-/// Render at 2x the macOS status item's 22-point image size.
+/// The transparent chrysanthemum at 2x the 22-point macOS status item size.
+fn logo_pixels() -> &'static [u8] {
+    static LOGO: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+        let bytes = include_bytes!("../../assets/kiku-tray.png");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .expect("embedded Kiku logo");
+        let mut pixels = vec![0; (TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4) as usize];
+        let frame = reader.next_frame(&mut pixels).expect("valid tray icon");
+        assert_eq!(
+            (frame.width, frame.height, frame.color_type, frame.bit_depth),
+            (
+                TRAY_ICON_SIZE,
+                TRAY_ICON_SIZE,
+                png::ColorType::Rgba,
+                png::BitDepth::Eight
+            )
+        );
+        pixels
+    });
+    &LOGO
+}
+
+/// Keep the flower visible in every state. A dark keyline separates the badge
+/// from both the petals and a light menu bar.
 pub fn render_state_icon_rgba(state: SessionState) -> Vec<u8> {
-    let size = TRAY_ICON_SIZE;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    let mut pixels = logo_pixels().to_vec();
     let color = match state {
-        SessionState::Idle => [225, 229, 235],
+        SessionState::Idle => return pixels,
         SessionState::Recording => [255, 59, 48],
-        SessionState::Processing => [245, 158, 11],
-        SessionState::Error => [220, 38, 38],
+        SessionState::Processing => [255, 180, 24],
+        SessionState::Error => [255, 94, 109],
         SessionState::RetryAvailable => [56, 189, 248],
     };
-
-    // Signed distance in pixels. Blend the outermost pixel for smooth edges.
-    let center = (size as f32 - 1.0) / 2.0;
-    for row in 0..size {
-        for col in 0..size {
-            let x = col as f32 - center;
-            let y = row as f32 - center;
-            let r = x.hypot(y);
-            let ring = (r - 12.0).abs() - 2.0;
-            let distance = match state {
-                SessionState::Idle => ring,
-                SessionState::Recording => r - 12.0,
-                SessionState::Processing => {
-                    // A three-quarter ring with rounded ends.
-                    if x > 0.0 && y < 0.0 {
-                        x.hypot(y + 12.0).min((x - 12.0).hypot(y)) - 2.5
-                    } else {
-                        ring - 0.5
-                    }
-                }
-                SessionState::RetryAvailable => ring.min(r - 4.0),
-                SessionState::Error => {
-                    let along = ((x.abs() + y.abs()) * 0.5).min(8.0);
-                    (x.abs() - along).hypot(y.abs() - along) - 2.5
-                }
-            };
-            rgba.extend_from_slice(&color);
-            rgba.push(((0.5 - distance).clamp(0.0, 1.0) * 255.0).round() as u8);
+    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (index % TRAY_ICON_SIZE as usize) as f32 - 34.5;
+        let y = (index / TRAY_ICON_SIZE as usize) as f32 - 34.5;
+        let radius = x.hypot(y);
+        if radius > 9. {
+            continue;
         }
+        let shape = match state {
+            SessionState::Processing => (radius - 4.5).abs() - 1.75,
+            SessionState::Error => (x.abs() - y.abs()).abs().max(radius - 4.) - 1.5,
+            _ => radius - 6.,
+        };
+        let fill = (0.5 - shape).clamp(0., 1.);
+        for (channel, ink) in pixel[..3].iter_mut().zip(color) {
+            *channel = (36. + (ink as f32 - 36.) * fill).round() as u8;
+        }
+        pixel[3] = ((9. - radius).min(1.) * 255.).round() as u8;
     }
-    rgba
+    pixels
 }
 
 fn build_tray_icon(state: SessionState) -> Result<Icon, KikuError> {
@@ -203,8 +211,7 @@ impl NativeTray {
             .with_menu(Box::new(menu.clone()))
             .with_tooltip(model.tooltip());
         #[cfg(target_os = "macos")]
-        let tray_icon = tray_icon.with_icon_templated(icon);
-        #[cfg(not(target_os = "macos"))]
+        let tray_icon = tray_icon.with_menu_on_left_click(false);
         let tray_icon = tray_icon.with_icon(icon);
         let tray_icon = tray_icon
             .build()
@@ -224,13 +231,6 @@ impl NativeTray {
     pub fn apply_state(&mut self, state: SessionState) -> Result<(), KikuError> {
         self.model.apply(state);
         let icon = build_tray_icon(state)?;
-        #[cfg(target_os = "macos")]
-        let result = if state == SessionState::Idle {
-            self.tray_icon.set_icon_templated(Some(icon))
-        } else {
-            self.tray_icon.set_icon(Some(icon))
-        };
-        #[cfg(not(target_os = "macos"))]
         let result = self.tray_icon.set_icon(Some(icon));
         result.map_err(|e| KikuError::Config(format!("failed to update tray icon: {e}")))?;
         let _ = self.tray_icon.set_tooltip(Some(self.model.tooltip()));
@@ -256,12 +256,12 @@ impl NativeTray {
     }
 }
 
-/// Dispatches a TrayCommand using the worker control channel and config path.
+/// Dispatches a TrayCommand using the worker control channel and settings presenter.
 /// Returns `true` when the tray loop should exit.
 pub fn handle_tray_command(
     command: TrayCommand,
     control_tx: &Sender<WorkerControl>,
-    config_path: &Path,
+    open_settings: impl FnOnce() -> Result<(), KikuError>,
 ) -> bool {
     match command {
         TrayCommand::RetryLastDictation => {
@@ -269,7 +269,7 @@ pub fn handle_tray_command(
             false
         }
         TrayCommand::OpenConfig => {
-            if let Err(err) = show_settings(config_path) {
+            if let Err(err) = open_settings() {
                 eprintln!("[kiku] {err}");
             }
             false
@@ -291,14 +291,81 @@ pub fn run_tray_event_loop(
     // AppKit routes keyboard shortcuts in the settings form through the app menu.
     #[cfg(target_os = "macos")]
     let _app_menu = platform::install_edit_menu()?;
+    #[cfg(target_os = "macos")]
+    let mut pill = super::pill::Pill::new();
+    #[cfg(target_os = "macos")]
+    let (mut show_pill, mut sound_effects, mut cues) = {
+        let cfg = KikuConfig::load_from_path(config_path)?;
+        (
+            cfg.show_pill,
+            cfg.sound_effects,
+            [&cfg.start_sound, &cfg.stop_sound].map(|name| super::sounds::load(name)),
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let mut settings: Option<Settings> = None;
     let menu_rx = MenuEvent::receiver();
 
     loop {
+        #[cfg(target_os = "macos")]
+        platform::pump_os_events(settings.as_ref());
+        #[cfg(not(target_os = "macos"))]
         platform::pump_os_events();
+        #[cfg(target_os = "macos")]
+        let panel_command = settings.as_ref().and_then(Settings::take_command);
+        #[cfg(not(target_os = "macos"))]
+        let panel_command: Option<TrayCommand> = None;
+        #[cfg(target_os = "macos")]
+        {
+            use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+            pill.tick();
+            for event in TrayIconEvent::receiver().try_iter() {
+                if let TrayIconEvent::Click {
+                    id,
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                    && &id == tray.tray_icon.id()
+                    && settings.is_none()
+                {
+                    match show_settings(config_path, &tray.tray_icon, tray.model().state) {
+                        Ok(panel) => settings = Some(panel),
+                        Err(err) => eprintln!("[kiku] settings error: {err}"),
+                    }
+                }
+            }
+            if let Some(feedback) = settings.as_ref().and_then(Settings::take_feedback) {
+                sound_effects = feedback.enabled;
+                cues = feedback.cues;
+                let visible = feedback.visible;
+                if show_pill != visible {
+                    show_pill = visible;
+                    pill.update(tray.model().state, show_pill);
+                }
+            }
+            if settings.as_ref().is_some_and(|panel| !panel.is_shown()) {
+                settings = None;
+            }
+        }
 
         loop {
             match state_rx.try_recv() {
                 Ok(state) => {
+                    #[cfg(target_os = "macos")]
+                    if let Some(panel) = &settings {
+                        panel.update(state);
+                    }
+                    #[cfg(target_os = "macos")]
+                    pill.update(state, show_pill);
+                    #[cfg(target_os = "macos")]
+                    if sound_effects {
+                        let was_recording = tray.model().state == SessionState::Recording;
+                        let recording = state == SessionState::Recording;
+                        if recording != was_recording {
+                            super::sounds::play(&cues, if recording { 0 } else { 1 });
+                        }
+                    }
                     if let Err(err) = tray.apply_state(state) {
                         eprintln!("[kiku] tray state update error: {err}");
                     }
@@ -308,15 +375,29 @@ pub fn run_tray_event_loop(
             }
         }
 
-        while let Ok(event) = menu_rx.try_recv() {
-            if let Some(cmd) = tray.map_menu_event(&event.id)
-                && handle_tray_command(cmd, control_tx, config_path)
-            {
+        let menu_commands = menu_rx
+            .try_iter()
+            .filter_map(|event| tray.map_menu_event(&event.id));
+        for cmd in panel_command.into_iter().chain(menu_commands) {
+            if handle_tray_command(cmd, control_tx, || {
+                #[cfg(target_os = "macos")]
+                {
+                    settings = Some(show_settings(
+                        config_path,
+                        &tray.tray_icon,
+                        tray.model().state,
+                    )?);
+                    Ok(())
+                }
+                #[cfg(not(target_os = "macos"))]
+                show_settings(config_path)
+            }) {
                 return Ok(());
             }
         }
 
-        thread::sleep(Duration::from_millis(16));
+        #[cfg(not(target_os = "macos"))]
+        std::thread::sleep(std::time::Duration::from_millis(16));
     }
 }
 
@@ -371,23 +452,30 @@ mod platform {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
         app.finishLaunching();
+        if let Some(icon) = super::super::settings::logo() {
+            // SAFETY: AppKit receives a valid, non-null NSImage on the main thread.
+            unsafe { app.setApplicationIconImage(Some(&icon)) };
+        }
     }
 
-    pub fn pump_os_events() {
+    pub fn pump_os_events(settings: Option<&super::Settings>) {
         // Core Foundation alone does not dispatch status button clicks to AppKit.
         autoreleasepool(|_| {
             let mtm = MainThreadMarker::new().expect("tray must run on the main thread");
             let app = NSApplication::sharedApplication(mtm);
-            let now = NSDate::distantPast();
+            // Let AppKit wake immediately on input while bounding channel polling latency.
+            let deadline = NSDate::dateWithTimeIntervalSinceNow(0.032);
             // SAFETY: AppKit exports this immutable run loop mode on macOS.
             let mode = unsafe { NSDefaultRunLoopMode };
-            while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+            if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
                 NSEventMask::Any,
-                Some(&now),
+                Some(&deadline),
                 mode,
                 true,
             ) {
-                app.sendEvent(&event);
+                if !settings.is_some_and(|panel| panel.handle_preview(&event)) {
+                    app.sendEvent(&event);
+                }
             }
         });
     }
